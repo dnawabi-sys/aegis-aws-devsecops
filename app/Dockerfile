@@ -1,6 +1,6 @@
 # AWS Lambda Python 3.13 base image, pinned by digest so builds are reproducible and a
 # re-pushed tag can't change what we ship. Dependabot proposes digest updates.
-FROM public.ecr.aws/lambda/python:3.13@sha256:52dd585ea7dcaf2f13d7fc3c8413472c9afac1747dd56177e37bdaa94852c23a
+FROM public.ecr.aws/lambda/python:3.15@sha256:cb07232b2c06ad9e488d0f14b1837fc4c86151e5d5b6f215c7c0eecfa58c4811
 
 #checkov:skip=CKV_DOCKER_2: Lambda has no container health checks; the platform manages the lifecycle
 #checkov:skip=CKV_DOCKER_3: Lambda always runs the function as its own unprivileged sandbox user
