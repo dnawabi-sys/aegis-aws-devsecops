@@ -64,7 +64,13 @@ inside role ARNs (AWS doesn't treat them as secret); `mask-aws-account-id` hides
 
 - Workflow-level `permissions: contents: read`. Jobs add only what they need: `id-token: write`
   to assume a role, `security-events: write` for SARIF upload, `pull-requests: write` for the plan comment.
-- Pin every action to a full commit SHA with a `# vX.Y.Z` comment. Dependabot keeps them current.
+- Pin every action to a full **commit** SHA with a `# vX.Y.Z` comment. Dependabot keeps them current.
+  Look it up with `git ls-remote --tags https://github.com/<owner>/<repo> 'vX.Y.Z*'`: for an
+  annotated tag (e.g. `github/codeql-action`) use the `refs/tags/vX.Y.Z^{}` line, which is the
+  commit. The plain line is the tag object; GitHub accepts it, but zizmor's online
+  `ref-version-mismatch` and `impostor-commit` audits fail it.
+- zizmor's online audits run only in CI (where `GH_TOKEN` is set); `make workflow-lint` without
+  a token runs the offline audits only, so a clean local run doesn't cover pin checks.
 - Run third-party scanners (gitleaks, Trivy, Syft, Checkov, conftest, hadolint, actionlint, zizmor, ZAP) as
   version-pinned Docker images, not marketplace actions. Mutable action tags have been hijacked in
   real supply-chain attacks (e.g. `tj-actions/changed-files`, 2025).
