@@ -24,6 +24,11 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    # The Lambda runtime is Python 3.13 by decision (tests and lock files target it). Take
+    # digest and patch updates of the 3.13 image only; a new Python version is a planned change.
+    ignore:
+      - dependency-name: "*lambda/python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     commit-message:
       prefix: "chore(deps)"
 
