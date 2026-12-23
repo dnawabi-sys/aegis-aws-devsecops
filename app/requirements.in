@@ -1,0 +1,7 @@
+# Runtime dependencies. Edit this file, then run `make lock` to regenerate the
+# hash-pinned requirements.txt. Never edit requirements.txt by hand.
+fastapi>=0.168
+mangum>=0.22
+pydantic>=2.14
+# boto3 ships in the Lambda base image too, but pinning our own keeps builds reproducible.
+boto3>=1.45

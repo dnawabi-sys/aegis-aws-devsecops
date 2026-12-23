@@ -1,0 +1,6 @@
+# Build context allow-list: send only what the Dockerfile copies.
+*
+!requirements.txt
+!src/aegis_api/**
+**/__pycache__
+**/*.py[cod]

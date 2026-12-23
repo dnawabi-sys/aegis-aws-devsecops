@@ -42,7 +42,11 @@ Dockerfile  pyproject.toml  requirements.in  requirements.txt  requirements-dev.
 
 - Runtime deps go in `requirements.in`, compiled to `requirements.txt` with
   `pip-compile --generate-hashes`. The Dockerfile installs with `--require-hashes`.
-- Dev deps (pytest, moto, httpx, ruff, bandit, pip-audit, pytest-cov) go in `requirements-dev.txt`.
+- Dev deps (pytest, moto, httpx2, ruff, bandit, pip-audit, pytest-cov) go in `requirements-dev.in`,
+  compiled to `requirements-dev.txt` (also hashed, and includes the runtime deps). `httpx2`, not
+  `httpx`: Starlette 1.x's test client deprecated httpx.
+- `make lock` uses `--allow-unsafe` because pip-audit depends on pip, and a hashed file must pin it.
+- pip-audit runs as `pip-audit -r requirements.txt --disable-pip --require-hashes`.
 - Regenerate pins inside `python:3.13-slim`, not with local Python 3.14.
 
 ## Tests
@@ -64,5 +68,14 @@ Dockerfile  pyproject.toml  requirements.in  requirements.txt  requirements-dev.
 
 - Base `public.ecr.aws/lambda/python:3.13`, pinned by digest.
 - Copy only `requirements.txt` and `src/aegis_api`, with no tests or dev deps in the image.
+  `.dockerignore` is an allow-list.
+- `dnf -y upgrade --releasever=latest` at build time: even the newest AWS base image carries
+  fixable glibc/krb5/sqlite CVEs that fail the Trivy gate.
+- pip is uninstalled (and `ensurepip/_bundled` deleted) after installing deps: it bundles old
+  urllib3/msgpack/pkg_resources that Trivy flags, and the function never needs it.
+- The image has no `find`; keep RUN steps to basic coreutils.
+- Smoke-test locally with the Lambda Runtime Interface Emulator built into the base image:
+  `docker run -p 127.0.0.1:9000:8080 -e TABLE_NAME=x aegis-api:local`, then POST an API Gateway
+  event to `http://127.0.0.1:9000/2015-03-31/functions/function/invocations`.
 - No `USER` or `HEALTHCHECK`: Lambda runs its own sandbox user and has no health checks. Skip those
   Checkov checks inline with that reason.

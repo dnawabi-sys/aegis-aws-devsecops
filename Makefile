@@ -39,15 +39,25 @@ PY_RUN := $(DOCKER_RUN) -e PYTHONDONTWRITEBYTECODE=1 -e PIP_DISABLE_PIP_VERSION_
 
 .PHONY: test
 test: ## Run app tests with coverage gate (python 3.13)
-	$(PY_RUN) "pip install -q --user -r requirements-dev.txt && python -m pytest -p no:cacheprovider"
+	$(PY_RUN) "pip install -q --no-warn-script-location --user -r requirements-dev.txt && python -m pytest -p no:cacheprovider"
 
 .PHONY: lint
 lint: ## Lint app: ruff, bandit, pip-audit
-	$(PY_RUN) "pip install -q --user -r requirements-dev.txt \
+	$(PY_RUN) "pip install -q --no-warn-script-location --user -r requirements-dev.txt \
 		&& python -m ruff check . \
 		&& python -m ruff format --check . \
 		&& python -m bandit -q -r src \
-		&& python -m pip_audit -r requirements.txt"
+		&& python -m pip_audit -r requirements.txt --disable-pip --require-hashes"
+
+.PHONY: lock
+lock: ## Re-pin app dependencies with hashes (edit the .in files, then run this)
+	$(PY_RUN) "pip install -q --no-warn-script-location --user pip-tools \
+		&& python -m piptools compile -q --generate-hashes --allow-unsafe --strip-extras --no-header -o requirements.txt requirements.in \
+		&& python -m piptools compile -q --generate-hashes --allow-unsafe --strip-extras --no-header -o requirements-dev.txt requirements-dev.in"
+
+.PHONY: openapi
+openapi: | $(REPORTS) ## Export the OpenAPI schema to reports/openapi.json (for ZAP)
+	$(PY_RUN) "pip install -q --no-warn-script-location --user -r requirements-dev.txt && python scripts/export_openapi.py ../$(REPORTS)/openapi.json"
 
 .PHONY: build
 build: ## Build the Lambda container image locally

@@ -87,7 +87,7 @@ of the Makefile; keep them in sync with the workflows.
 | # | Phase | Status |
 |---|-------|--------|
 | 0 | Scaffolding, CLAUDE.md files, `git init` | done |
-| 1 | App, tests, Dockerfile | todo |
+| 1 | App, tests, Dockerfile | done |
 | 2 | `infra/bootstrap` stack | todo |
 | 3 | `infra/modules/*` and `infra/envs/dev` | todo |
 | 4 | Policy as code (Rego rules and tests) | todo |

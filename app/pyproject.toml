@@ -1,0 +1,35 @@
+[project]
+name = "aegis-api"
+version = "0.1.0"
+description = "Aegis tasks API: a security-focused microservice for AWS Lambda"
+requires-python = ">=3.13"
+
+# Dependencies are pinned with hashes in requirements.txt / requirements-dev.txt
+# (compiled from the .in files with `make lock`), not declared here.
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F",  # pycodestyle, pyflakes
+  "I",            # import order
+  "B",            # bugbear
+  "UP",           # pyupgrade
+  "S",            # bandit rules
+  "SIM", "C4", "RUF", "N",
+  "PT",           # pytest style
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]  # asserts and dummy credentials are fine in tests
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "--cov=aegis_api --cov-branch --cov-report=term-missing --cov-fail-under=90"
+
+[tool.coverage.run]
+source = ["aegis_api"]
