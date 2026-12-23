@@ -23,20 +23,41 @@ Owns account-level and long-lived resources, so the CI roles never need permissi
   | `aegis-github-ecr-push` | `ref:refs/heads/main` | push to `aegis-api` only |
   | `aegis-github-deploy` | `environment:dev` | scoped create/update/delete for workload services, prefix-scoped ARNs, region-locked |
 - **Workload permissions boundary** `aegis-workload-boundary`. The deploy role may only create or
-  change `role/aegis-*` when that boundary is attached, may only pass roles to Lambda and VPC
-  Flow Logs, and is explicitly denied changing the boundary policy or any `aegis-github-*` role.
+  change roles under the IAM path **`/aegis/workload/`** that carry that boundary, may only pass
+  them to Lambda and VPC Flow Logs, and is explicitly denied any IAM action on the boundary, the
+  `aegis-github-*` roles and their policies. **Every role in `envs/` must set
+  `path = "/aegis/workload/"` and `permissions_boundary`**, or the apply fails with AccessDenied.
+- **Deploy role details** (`ci_deploy_policies.tf`): three managed policies (platform, workload,
+  edge), each under the 6,144-char limit (a `precondition` enforces it; currently ~2.7k/3.2k/2.7k).
+  It can read and write state only under `envs/*` (never `bootstrap/`), has no DynamoDB item
+  access, is region-locked, and is explicitly denied creating internet gateways, NAT or EIPs.
+  Max session is 2h because VPC Lambda destroys can be slow.
 - **API Gateway account CloudWatch role** (an account-wide setting).
 - **Account baseline**: CloudTrail (multi-region, log file validation, KMS, own bucket), IAM
   Access Analyzer, S3 account public-access block, EBS default encryption, password policy,
   budget alert. GuardDuty and Security Hub are toggles that default off.
 
 Bootstrap starts with local state. After the first apply, uncomment its `backend "s3"` block and
-run `terraform init -migrate-state`. Its outputs include the exact GitHub repo variables to set.
+run `terraform init -migrate-state`. Outputs: `github_actions_variables` (repo variables to set)
+and `dev_backend_config` (contents for `envs/dev/backend.hcl`).
+
+Bootstrap conventions:
+- Build ARNs from names in `locals.tf` (not from resource attributes) so every IAM policy is
+  known at plan time. The offline tests and the policy-size precondition depend on this.
+- For KMS permissions, use `key/*` + condition `kms:ResourceAliases = alias/aegis-platform`
+  instead of the key ARN, for the same reason.
+- `alert_email` is required (no default): the budget is the cost safety net. It goes in the
+  gitignored `terraform.tfvars`; `terraform.tfvars.example` shows the shape.
+- The state bucket has `prevent_destroy`.
 
 ### `envs/dev/`: applied only by CI
 
 - S3 backend with `use_lockfile = true` (native S3 locking, no DynamoDB lock table). Use partial
   config: `-backend-config=backend.hcl` locally (gitignored) or `-backend-config="bucket=..."` in CI.
+- **The backend must set `kms_key_id`.** Without it Terraform requests SSE-S3 (AES256), and the
+  state bucket policy denies non-KMS uploads, so state writes fail.
+- State key must start with `envs/` (e.g. `envs/dev/terraform.tfstate`); the CI roles can't
+  reach any other prefix.
 - Look up shared resources **by name** with data sources: `aws_kms_alias` for `alias/aegis-platform`,
   `aws_iam_policy` for `aegis-workload-boundary`. Don't hand-copy ARNs into tfvars.
 - `image_uri` is a required variable, always a digest, passed in by CI.
@@ -84,7 +105,18 @@ docker run --rm -v "$PWD:/w" -w /w hashicorp/terraform:<ver> fmt -check -recursi
 docker run --rm -v "$PWD:/w" -w /w bridgecrew/checkov:<ver> -d infra --framework terraform
 ```
 
-Prefer the Makefile targets (`make validate`, `make scan`) once they exist.
+Prefer the Makefile targets: `make validate`, `make tflint`, `make tftest`, `make checkov`.
+
+- **`terraform test`** runs offline: each stack's `tests/*.tftest.hcl` uses a provider with fake
+  credentials and `override_data` for `aws_caller_identity`/`aws_region`/`aws_partition`, with
+  `command = plan`. Assert on security properties, and when adding a test, break the code on
+  purpose once to prove the test fails.
+- tflint uses `infra/.tflint.hcl` (preset `all`, AWS ruleset pinned). `terraform_standard_module_structure`
+  is off because root stacks are split by concern; modules still use main/variables/outputs.
+- Commit `.terraform.lock.hcl`. After changing providers, re-lock for all platforms:
+  `terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64 -platform=darwin_amd64`.
+- A `#checkov:skip` inside a `data "aws_iam_policy_document"` applies to the whole document, so
+  say in the reason which statements it's for.
 
 ## Policy as code (`policy/`)
 

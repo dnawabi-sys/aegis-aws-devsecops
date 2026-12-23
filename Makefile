@@ -78,8 +78,18 @@ validate: ## terraform fmt -check, then init (no backend) and validate each root
 	done
 
 .PHONY: tflint
-tflint: ## Lint Terraform with tflint
-	$(DOCKER_RUN) --entrypoint sh $(TFLINT_IMAGE) -c "tflint --init && tflint --recursive --chdir infra"
+tflint: ## Lint Terraform with tflint (rules in infra/.tflint.hcl)
+	$(DOCKER_RUN) -w /work/infra --entrypoint sh $(TFLINT_IMAGE) -c \
+		"tflint --init --config /work/infra/.tflint.hcl >/dev/null && tflint --recursive --config /work/infra/.tflint.hcl --format compact"
+
+.PHONY: tftest
+tftest: ## Run Terraform native tests (offline: fake credentials, overridden account)
+	@for root in $(TF_ROOTS); do \
+		[ -d "$$root/tests" ] || continue; \
+		echo "==> $$root"; \
+		$(DOCKER_RUN) -w /work/$$root $(TERRAFORM_IMAGE) init -backend=false -input=false >/dev/null || exit 1; \
+		$(DOCKER_RUN) -w /work/$$root $(TERRAFORM_IMAGE) test || exit 1; \
+	done
 
 # ---------------- Security scans ----------------
 .PHONY: secrets
@@ -116,4 +126,4 @@ policy-test: ## Run Rego unit tests for the plan policies
 
 # ---------------- Everything ----------------
 .PHONY: all
-all: lint test validate tflint policy-test scan ## Run every local check
+all: lint test validate tflint tftest policy-test scan ## Run every local check

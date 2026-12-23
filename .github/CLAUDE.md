@@ -24,7 +24,8 @@
 ## Repo variables (Settings → Variables, not Secrets; none of these are sensitive)
 
 `AWS_REGION`, `AWS_PLAN_ROLE_ARN`, `AWS_ECR_PUSH_ROLE_ARN`, `AWS_DEPLOY_ROLE_ARN`, `TF_STATE_BUCKET`,
-`ECR_REPOSITORY`. Bootstrap outputs the values.
+`TF_STATE_KMS_KEY_ARN`, `ECR_REPOSITORY`. Bootstrap's `github_actions_variables` output lists them all.
+Pass `kms_key_id` to `terraform init` too; the state bucket refuses non-KMS writes.
 
 ## Rules
 

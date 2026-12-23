@@ -78,7 +78,7 @@ Terraform, AWS CLI, tflint, checkov, trivy, gitleaks, conftest and hadolint are 
 Run them through Docker; the Makefile wraps this. Local Python is 3.14 but Lambda runs 3.13, so run
 app tests in `python:3.13-slim`.
 
-`make help` lists targets: `test`, `lint`, `build`, `fmt`, `validate`, `tflint`, `secrets`, `checkov`,
+`make help` lists targets: `test`, `lint`, `lock`, `openapi`, `build`, `fmt`, `validate`, `tflint`, `tftest`, `secrets`, `checkov`,
 `hadolint`, `trivy`, `sbom`, `scan`, `policy-test`, `all`. Tool image versions are pinned at the top
 of the Makefile; keep them in sync with the workflows.
 
@@ -88,7 +88,7 @@ of the Makefile; keep them in sync with the workflows.
 |---|-------|--------|
 | 0 | Scaffolding, CLAUDE.md files, `git init` | done |
 | 1 | App, tests, Dockerfile | done |
-| 2 | `infra/bootstrap` stack | todo |
+| 2 | `infra/bootstrap` stack | done |
 | 3 | `infra/modules/*` and `infra/envs/dev` | todo |
 | 4 | Policy as code (Rego rules and tests) | todo |
 | 5 | PR workflow (`ci.yml`) | todo |
