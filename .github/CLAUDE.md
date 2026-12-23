@@ -40,6 +40,8 @@
   concurrency group. Leaves bootstrap alone.
 - **`dependabot.yml`**: weekly, grouped, 7-day cooldown (zizmor requires ≥7) for pip, docker
   (`/app`), github-actions and terraform (bootstrap, envs/dev, `modules/*`).
+  The docker entry ignores minor/major bumps of the Lambda base image (Python stays 3.13); close
+  any such PR rather than merging it.
 
 ## Role per job
 
