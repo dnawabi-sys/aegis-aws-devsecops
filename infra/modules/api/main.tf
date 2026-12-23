@@ -124,11 +124,12 @@ resource "aws_api_gateway_gateway_response" "defaults" {
   response_type = each.key
 
   response_parameters = {
-    "gatewayresponse.header.Strict-Transport-Security" = "'max-age=63072000; includeSubDomains'"
-    "gatewayresponse.header.X-Content-Type-Options"    = "'nosniff'"
-    "gatewayresponse.header.X-Frame-Options"           = "'DENY'"
-    "gatewayresponse.header.Referrer-Policy"           = "'no-referrer'"
-    "gatewayresponse.header.Cache-Control"             = "'no-store'"
+    "gatewayresponse.header.Strict-Transport-Security"    = "'max-age=63072000; includeSubDomains'"
+    "gatewayresponse.header.X-Content-Type-Options"       = "'nosniff'"
+    "gatewayresponse.header.X-Frame-Options"              = "'DENY'"
+    "gatewayresponse.header.Referrer-Policy"              = "'no-referrer'"
+    "gatewayresponse.header.Cross-Origin-Resource-Policy" = "'same-origin'"
+    "gatewayresponse.header.Cache-Control"                = "'no-store'"
   }
 
   response_templates = {

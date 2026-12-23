@@ -31,7 +31,9 @@ Dockerfile  pyproject.toml  requirements.in  requirements.txt  requirements-dev.
   (`attribute_not_exists` on create, `attribute_exists` on update and delete).
 - Validation with Pydantic v2: `extra="forbid"`, whitespace stripped, length limits on all strings.
 - Every response carries security headers (HSTS, `nosniff`, `X-Frame-Options: DENY`, CSP
-  `default-src 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`).
+  `default-src 'none'`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`,
+  `Cache-Control: no-store`). API Gateway's 4xx/5xx gateway responses (`modules/api`) set the
+  same headers except CSP; `scripts/smoke.sh` checks both after each deploy. Keep all three in sync.
 - Errors never include stack traces or internal detail.
 - `docs_url`, `redoc_url` and `openapi_url` are disabled in the deployed app. A script exports the
   OpenAPI schema at build time for the ZAP scan.

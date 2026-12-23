@@ -17,6 +17,7 @@ GITLEAKS_IMAGE  := zricethezav/gitleaks:v8.30.1
 SYFT_IMAGE      := anchore/syft:v1.58.0
 CONFTEST_IMAGE  := openpolicyagent/conftest:v0.71.1
 HADOLINT_IMAGE  := hadolint/hadolint:v2.17.0
+ZAP_IMAGE       := ghcr.io/zaproxy/zaproxy:2.17.1
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12
 ZIZMOR_IMAGE     := ghcr.io/zizmorcore/zizmor:1.33.1
 
@@ -69,8 +70,13 @@ openapi: | $(REPORTS) ## Export the OpenAPI schema to reports/openapi.json (for 
 	$(PY_RUN) "pip install -q --no-warn-script-location --user -r requirements-dev.txt && python scripts/export_openapi.py ../$(REPORTS)/openapi.json"
 
 .PHONY: build
-build: ## Build the Lambda container image locally
-	docker build -t $(IMAGE_NAME) app
+# Lambda runs x86_64 and rejects image indexes. BuildKit (buildx, as on GitHub runners) adds a
+# provenance attestation that turns the image into an index, so turn it off there; the legacy
+# builder never adds one and doesn't know the flag.
+BUILD_FLAGS := --platform linux/amd64 $(shell docker buildx version >/dev/null 2>&1 && echo --provenance=false)
+
+build: ## Build the Lambda container image (linux/amd64, single manifest)
+	docker build $(BUILD_FLAGS) -t $(IMAGE_NAME) app
 
 # ---------------- Terraform ----------------
 .PHONY: fmt
@@ -146,6 +152,27 @@ scan: secrets checkov hadolint trivy ## Run all security scans
 workflow-lint: ## Lint GitHub Actions workflows (actionlint + zizmor)
 	$(DOCKER_RUN) $(ACTIONLINT_IMAGE) -color
 	$(DOCKER_RUN) $(if $(GH_TOKEN),-e GH_TOKEN,) $(ZIZMOR_IMAGE) $(if $(GH_TOKEN),,--offline) .github
+
+# ---------------- Live API checks (after deploy) ----------------
+# Both need API_URL, the stage URL: terraform -chdir=infra/envs/dev output -raw api_url
+.PHONY: smoke
+smoke: ## Smoke-test a deployed API: make smoke API_URL=https://...
+	@test -n "$(API_URL)" || { echo "API_URL is required"; exit 1; }
+	scripts/smoke.sh "$(API_URL)"
+
+# ZAP API scan driven by the exported OpenAPI schema. Report-only: findings (exit 1/2) don't
+# fail the target, but a broken scan (exit 3+) does. The ZAP image runs as its own user, so
+# the reports folder must be writable by it.
+.PHONY: zap
+zap: | $(REPORTS) ## OWASP ZAP API scan (report only): make openapi zap API_URL=https://...
+	@test -n "$(API_URL)" || { echo "API_URL is required"; exit 1; }
+	@test -f $(REPORTS)/openapi.json || { echo "run 'make openapi' first"; exit 1; }
+	chmod a+w $(REPORTS)
+	@rc=0; docker run --rm --network host -v "$(CURDIR)/$(REPORTS):/zap/wrk:rw" $(ZAP_IMAGE) \
+		zap-api-scan.py -t openapi.json -f openapi -O "$(API_URL)" -I \
+		-r zap-report.html -J zap-report.json || rc=$$?; \
+	if [ $$rc -ge 3 ]; then echo "ZAP scan error (exit $$rc)"; exit $$rc; fi; \
+	echo "ZAP report: $(REPORTS)/zap-report.html (exit $$rc; report only)"
 
 # ---------------- Policy as code ----------------
 .PHONY: policy-test

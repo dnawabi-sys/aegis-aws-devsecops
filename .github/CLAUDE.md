@@ -18,14 +18,26 @@
     placeholder) → `init` with `bucket`/`kms_key_id`/`region` backend config → `plan -out=tfplan`
     → `reports/plan.json` → `make policy-check` → one PR comment, found and updated by the
     `<!-- aegis-plan -->` marker, with 12-digit numbers (account IDs) masked.
-- **`deploy.yml`** (phase 6): on push to `main`. Calls `ci.yml`, then:
-  `build-push` (push image, output digest) → `deploy` (`environment: dev`, apply with `image_uri=<repo>@<digest>`)
-  → `verify` (smoke test, plus a ZAP API scan from the exported OpenAPI schema).
-  **The job that calls `ci.yml` must grant every permission its jobs request** (`contents: read`,
-  `security-events: write`, `id-token: write`, `pull-requests: write`), even though `plan` is
-  skipped on push; GitHub checks this before running. Use a concurrency group that differs from
-  ci.yml's `ci-<event>-<ref>` (e.g. `deploy-dev`), or the nested run deadlocks.
-- **`destroy.yml`** (phase 6): `workflow_dispatch` only, requires typing the environment name, runs in `environment: dev`.
+- **`deploy.yml`** (written): on push to `main` and `workflow_dispatch`. Concurrency `deploy-dev`,
+  never cancelled mid-run. Jobs:
+  - `ci`: calls `ci.yml`. **The calling job must grant every permission ci.yml's jobs request**
+    (`security-events`, `id-token`, `pull-requests` write), even though `plan` is skipped on push;
+    GitHub checks this up front. Uses `./` (not the newer `$/` self-repository syntax, which
+    actionlint 1.7.12 can't parse) with an inline `# zizmor: ignore[self-repository]`.
+  - `build-push`: skipped while `vars.AWS_ECR_PUSH_ROLE_ARN` is empty, which also skips
+    everything after it. ECR push role → if the commit's tag already exists (immutable tags,
+    re-runs) reuse its digest → else `make build trivy sbom`, push `:<git sha>`, read the digest
+    back from ECR. Outputs **only the digest**: GitHub drops job outputs containing a masked
+    value, and the full URI contains the masked account ID.
+  - `deploy`: `environment: dev` (URL = `<api_url>/health`), deploy role → rebuild the image URI
+    from `sts get-caller-identity` + digest → `plan -out=tfplan` → `make policy-check` on that
+    exact plan → `apply tfplan` → `api_url` output and job summary.
+  - `verify`: `make smoke` (scripts/smoke.sh: /health 200 + headers; no/forged token → 401)
+    and `make openapi zap` (ZAP API scan, report only) → summary table + `zap-report` artifact.
+- **`destroy.yml`** (written): `workflow_dispatch` with a `confirm` input that must be exactly
+  `dev` (checked in a separate job via `env:`). `environment: dev`, deploy role with a 2h session,
+  90-minute timeout (ENIs), placeholder `image_uri`, `terraform destroy`. Same `deploy-dev`
+  concurrency group. Leaves bootstrap alone.
 - **`dependabot.yml`**: weekly, grouped, 7-day cooldown (zizmor requires ≥7) for pip, docker
   (`/app`), github-actions and terraform (bootstrap, envs/dev, `modules/*`).
 
@@ -43,7 +55,7 @@
 `TF_STATE_KMS_KEY_ARN`, `ECR_REPOSITORY`. Bootstrap's `github_actions_variables` output lists them all.
 Pass `kms_key_id` to `terraform init` too; the state bucket refuses non-KMS writes.
 
-One optional **secret**: `ALERT_EMAIL`. It isn't really secret, but the repo is public and Actions
+One optional **secret**: `ALERT_EMAIL` (repo or `dev` environment secret). It isn't really secret, but the repo is public and Actions
 prints step `env:` values in logs; only secrets get masked. Terraform also marks `alert_email`
 `sensitive`, so it never appears in the plan or the PR comment. Account IDs do appear in logs
 inside role ARNs (AWS doesn't treat them as secret); `mask-aws-account-id` hides them after login.
@@ -63,7 +75,17 @@ inside role ARNs (AWS doesn't treat them as secret); `mask-aws-account-id` hides
 - `persist-credentials: false` on every checkout. No `actions/cache` (cache poisoning).
 - Every job sets `timeout-minutes` and runs on `ubuntu-24.04`, not `-latest`.
 - `setup-terraform` uses `terraform_wrapper: false` so `terraform show -json` output is clean.
-- Run `make workflow-lint` after any workflow change; actionlint and zizmor must be clean.
+- Run `make workflow-lint` after any workflow change; actionlint and zizmor must be clean
+  (also clean at `--persona=auditor`: comment every non-read permission).
+- Build images with `make build`: linux/amd64 and, under BuildKit, `--provenance=false`
+  (Lambda rejects the image index a provenance attestation creates).
+
+## GitHub settings (manual, once the repo exists)
+
+- Environment `dev`: deployment branches limited to `main`; optionally yourself as required
+  reviewer (gates both deploy and destroy).
+- Branch protection on `main`: require PRs and the CI checks to pass.
+- Code scanning is on by default for public repos; SARIF uploads appear under Security.
 - The PR plan uses the image currently deployed on the Lambda (falling back to a placeholder), so
   the plan doesn't show a fake image change on every PR.
 

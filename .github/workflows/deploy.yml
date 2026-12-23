@@ -1,0 +1,248 @@
+# Deploy main to dev: the full CI gate, then build -> scan -> push by digest -> plan ->
+# policy check -> apply -> smoke test + ZAP. Until the AWS repo variables exist (no account yet)
+# only the CI part runs and everything after it is skipped.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy or destroy at a time, and never cancel one halfway through an apply.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ci:
+    name: CI
+    # Job-level `./` calls load from this run's own commit (no checkout involved), so the
+    # self-repository `$/` form adds nothing here, and actionlint (<= 1.7.12) can't parse it yet.
+    # Switch to `$/` once actionlint supports it.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    # A called workflow can't get more than its caller grants, and GitHub checks every job's
+    # request up front, including ci.yml's PR-only plan job (skipped here).
+    permissions:
+      contents: read
+      security-events: write # ci.yml: Checkov and Trivy SARIF uploads
+      id-token: write # ci.yml: plan job (PR only, skipped here)
+      pull-requests: write # ci.yml: plan comment (PR only, skipped here)
+
+  build-push:
+    name: Build, scan, push image
+    needs: ci
+    if: vars.AWS_ECR_PUSH_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # OIDC: assume aegis-github-ecr-push (trusts refs/heads/main only)
+    outputs:
+      # Only the digest: GitHub drops job outputs that contain a masked value, and the full
+      # image URI contains the (masked) account ID. The deploy job rebuilds the URI.
+      digest: ${{ steps.existing.outputs.digest || steps.push.outputs.digest }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assume the ECR push role (OIDC)
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_PUSH_ROLE_ARN }}
+          role-session-name: aegis-push-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      # Tags are immutable, so a re-run of the same commit reuses the image pushed the first time.
+      - name: Reuse the image if this commit was already pushed
+        id: existing
+        run: |
+          digest=$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text 2>/dev/null) || digest=""
+          if [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Image for ${GITHUB_SHA} already in ECR: ${digest}"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build image
+        if: steps.existing.outputs.digest == ''
+        run: make build
+
+      # Scan the exact bits being pushed; the CI job's image was a separate build.
+      - name: Trivy gate (fixable HIGH/CRITICAL)
+        if: steps.existing.outputs.digest == ''
+        run: make trivy
+
+      - name: SBOM
+        if: steps.existing.outputs.digest == ''
+        run: make sbom
+
+      - name: Push to ECR
+        id: push
+        if: steps.existing.outputs.digest == ''
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="${account}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag aegis-api:local "${registry}/${ECR_REPOSITORY}:${GITHUB_SHA}"
+          docker push "${registry}/${ECR_REPOSITORY}:${GITHUB_SHA}"
+          docker logout "$registry"
+          # Ask ECR for the digest rather than trusting local metadata.
+          digest=$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::Unexpected digest: $digest"; exit 1; }
+          echo "Pushed ${GITHUB_SHA} as ${digest}"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Upload SBOM
+        if: steps.existing.outputs.digest == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: reports/sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 90
+
+  deploy:
+    name: Apply dev
+    needs: build-push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment:
+      name: dev
+      url: ${{ steps.outputs.outputs.api_url }}/health
+    permissions:
+      contents: read
+      id-token: write # OIDC: assume aegis-github-deploy (trusts environment:dev only)
+    outputs:
+      api_url: ${{ steps.outputs.outputs.api_url }}
+    env:
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_STATE_KMS_KEY_ARN: ${{ vars.TF_STATE_KMS_KEY_ARN }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      TF_DIR: infra/envs/dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assume the deploy role (OIDC)
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: aegis-deploy-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Image URI (pinned by digest)
+        env:
+          DIGEST: ${{ needs.build-push.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::Missing or invalid digest: '$DIGEST'"; exit 1; }
+          account=$(aws sts get-caller-identity --query Account --output text)
+          echo "TF_VAR_image_uri=${account}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPOSITORY}@${DIGEST}" >> "$GITHUB_ENV"
+
+      # A secret, not a variable: step env values are printed in public logs; secrets are masked.
+      - name: Optional alert email
+        env:
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          if [[ -n "$ALERT_EMAIL" ]]; then
+            echo "TF_VAR_alert_email=$ALERT_EMAIL" >> "$GITHUB_ENV"
+          fi
+
+      - name: terraform init
+        run: |
+          terraform -chdir="$TF_DIR" init \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="kms_key_id=$TF_STATE_KMS_KEY_ARN" \
+            -backend-config="region=$AWS_REGION"
+
+      - name: terraform plan
+        run: |
+          mkdir -p reports
+          terraform -chdir="$TF_DIR" plan -lock-timeout=5m -no-color -out=tfplan
+          terraform -chdir="$TF_DIR" show -json tfplan > reports/plan.json
+
+      # The gate that matters most: the exact plan about to be applied must pass every policy.
+      - name: Policy check (conftest) on the plan being applied
+        run: make --no-print-directory policy-check
+
+      - name: terraform apply
+        run: terraform -chdir="$TF_DIR" apply -lock-timeout=5m -no-color tfplan
+
+      - name: Outputs
+        id: outputs
+        run: |
+          api_url=$(terraform -chdir="$TF_DIR" output -raw api_url)
+          echo "api_url=$api_url" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Deployed to dev"
+            echo
+            echo "- API: ${api_url}"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    name: Smoke test + ZAP (report only)
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      API_URL: ${{ needs.deploy.outputs.api_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Smoke test
+        run: make smoke API_URL="$API_URL"
+
+      - name: ZAP API scan
+        run: make openapi zap API_URL="$API_URL"
+
+      - name: ZAP summary
+        if: ${{ !cancelled() && hashFiles('reports/zap-report.json') != '' }}
+        run: |
+          {
+            echo "### ZAP API scan (report only)"
+            echo
+            echo "| Risk | Alerts |"
+            echo "|---|---|"
+            rows=$(jq -r '[.site[].alerts[]] | group_by(.riskdesc | split(" ")[0])
+              | map("| \(.[0].riskdesc | split(" ")[0]) | \(length) |") | .[]' reports/zap-report.json)
+            echo "${rows:-| None | 0 |}"
+            echo
+            echo "Full report: the \`zap-report\` artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ZAP report
+        if: ${{ !cancelled() && hashFiles('reports/zap-report.html') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-report
+          path: |
+            reports/zap-report.html
+            reports/zap-report.json
+          retention-days: 30
