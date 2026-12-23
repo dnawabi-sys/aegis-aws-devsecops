@@ -1,0 +1,101 @@
+# Infrastructure (Terraform)
+
+Terraform `>= 1.10`, provider `hashicorp/aws ~> 6.0`, region `us-east-1`.
+
+## Stacks
+
+### `bootstrap/`: applied once by a human admin, from a laptop
+
+Owns account-level and long-lived resources, so the CI roles never need permissions for them.
+
+- **State bucket** `aegis-tfstate-<account>-<region>`: versioned, KMS (bucket key on), public access
+  blocked, TLS-only bucket policy, `BucketOwnerEnforced`, noncurrent versions expire.
+- **KMS key** `alias/aegis-platform`: rotation on, 7-day deletion window. The key policy grants the
+  account root plus CloudWatch Logs (encryption-context condition), CloudWatch alarms (to publish
+  to the encrypted SNS topic) and CloudTrail.
+- **ECR repo** `aegis-api`: immutable tags, scan on push, KMS, lifecycle keeps the last 15 images.
+  The repository policy lets `lambda.amazonaws.com` pull, limited to `function:aegis-*`.
+- **GitHub OIDC provider**, behind `create_github_oidc_provider` because only one can exist per account.
+- **CI roles**, each trusting one narrow `sub` claim:
+  | Role | Trusts | Can do |
+  |---|---|---|
+  | `aegis-github-plan` | `pull_request`, `ref:refs/heads/main` | ReadOnlyAccess + state read/write (lockfile) + key use; explicit deny on DynamoDB item reads |
+  | `aegis-github-ecr-push` | `ref:refs/heads/main` | push to `aegis-api` only |
+  | `aegis-github-deploy` | `environment:dev` | scoped create/update/delete for workload services, prefix-scoped ARNs, region-locked |
+- **Workload permissions boundary** `aegis-workload-boundary`. The deploy role may only create or
+  change `role/aegis-*` when that boundary is attached, may only pass roles to Lambda and VPC
+  Flow Logs, and is explicitly denied changing the boundary policy or any `aegis-github-*` role.
+- **API Gateway account CloudWatch role** (an account-wide setting).
+- **Account baseline**: CloudTrail (multi-region, log file validation, KMS, own bucket), IAM
+  Access Analyzer, S3 account public-access block, EBS default encryption, password policy,
+  budget alert. GuardDuty and Security Hub are toggles that default off.
+
+Bootstrap starts with local state. After the first apply, uncomment its `backend "s3"` block and
+run `terraform init -migrate-state`. Its outputs include the exact GitHub repo variables to set.
+
+### `envs/dev/`: applied only by CI
+
+- S3 backend with `use_lockfile = true` (native S3 locking, no DynamoDB lock table). Use partial
+  config: `-backend-config=backend.hcl` locally (gitignored) or `-backend-config="bucket=..."` in CI.
+- Look up shared resources **by name** with data sources: `aws_kms_alias` for `alias/aegis-platform`,
+  `aws_iam_policy` for `aegis-workload-boundary`. Don't hand-copy ARNs into tfvars.
+- `image_uri` is a required variable, always a digest, passed in by CI.
+
+## Module conventions (`modules/*`)
+
+- Files: `main.tf`, `variables.tf`, `outputs.tf`, `versions.tf` (`required_providers` only, no
+  `provider` block).
+- Common inputs: `name` (e.g. `aegis-dev`), `kms_key_arn`, `permissions_boundary_arn`,
+  `log_retention_days`. Every variable has a `type` and a `description`; add `validation` where
+  a bad value would cause a confusing apply error.
+- Tags come from provider `default_tags` (`Project`, `Environment`, `ManagedBy`, `Stack`). Only set
+  `Name` on individual resources.
+- Use IAM policy documents (`data "aws_iam_policy_document"`), not heredoc JSON.
+- Use `aws_vpc_security_group_ingress_rule`/`egress_rule` resources, not inline SG rules.
+
+Module dependency order: `data` → `network` (the endpoint policy needs the table ARN) → `service` → `api` → `observability`.
+
+## Provider v6 notes
+
+- Use `data.aws_region.current.region`; `.name` is deprecated.
+- `aws_api_gateway_deployment` has no `stage_name`; always use a separate `aws_api_gateway_stage`.
+- `aws_iam_openid_connect_provider` doesn't need `thumbprint_list` for GitHub.
+
+## Gotchas
+
+- **Keep the deploy role in sync.** When a new resource type is added to `envs/`, update
+  `aegis-github-deploy`'s policy in bootstrap in the same change (and the boundary, if the workload
+  itself needs the permission). Otherwise CI applies fail with AccessDenied.
+- Lambda `reserved_concurrent_executions` defaults to `null`. New accounts often have a total
+  concurrency limit of 10, so any reservation fails. API Gateway throttling contains abuse instead.
+- VPC Lambdas leave ENIs that AWS removes slowly; `destroy` can take 20–40 minutes. That's expected.
+- Stage `logging_level` needs bootstrap's API Gateway account role to exist first.
+- WAF can't attach to HTTP APIs, which is why this uses a REST API.
+- Pre-create the `API-Gateway-Execution-Logs_<api-id>/<stage>` log group with KMS and retention;
+  otherwise API Gateway creates it unencrypted and keeps logs forever.
+- DynamoDB and Cognito deletion protection are variables, `false` in dev so teardown works.
+
+## Validating locally (no AWS account needed)
+
+```bash
+docker run --rm -v "$PWD:/w" -w /w/infra/envs/dev hashicorp/terraform:<ver> init -backend=false
+docker run --rm -v "$PWD:/w" -w /w/infra/envs/dev hashicorp/terraform:<ver> validate
+docker run --rm -v "$PWD:/w" -w /w hashicorp/terraform:<ver> fmt -check -recursive infra
+docker run --rm -v "$PWD:/w" -w /w bridgecrew/checkov:<ver> -d infra --framework terraform
+```
+
+Prefer the Makefile targets (`make validate`, `make scan`) once they exist.
+
+## Policy as code (`policy/`)
+
+Rego rules run with conftest against `terraform show -json` plan output. Rules planned:
+
+1. Every IAM role has a permissions boundary.
+2. No IAM statement with `*` actions on `*` resources.
+3. DynamoDB tables use a CMK and have point-in-time recovery.
+4. Lambda functions run in a VPC with active tracing.
+5. CloudWatch log groups have a KMS key and a retention period.
+6. Required tags exist (`Project`, `Environment`, `ManagedBy`) in `tags_all`.
+7. No security group ingress from `0.0.0.0/0` or `::/0`.
+
+Every rule has a `_test.rego` with a passing and a failing case (`conftest verify`).

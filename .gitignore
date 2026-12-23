@@ -1,0 +1,55 @@
+# ---------- Terraform ----------
+# Provider lock files (.terraform.lock.hcl) ARE committed on purpose.
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+plan.json
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Variable files and backend config can hold account IDs and emails. Commit *.example copies instead.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+backend.hcl
+!backend.hcl.example
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# ---------- Scan output, SBOMs, exported schemas ----------
+reports/
+
+# ---------- Secrets (never commit) ----------
+.env
+.env.*
+*.pem
+*.key
+*.p12
+credentials
+.aws/
+
+# ---------- Editors, OS, local tool settings ----------
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+.claude/settings.local.json

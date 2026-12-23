@@ -1,0 +1,109 @@
+# Local entry points. Every tool runs in a version-pinned Docker image, so the only
+# requirements are Docker and make. CI runs the same images and versions.
+#
+# Phase 0 skeleton: targets for parts not built yet (app/, infra/, policy/) are wired to
+# their planned paths and are expected to fail until those phases exist.
+
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+# ---- Pinned tool versions (keep in sync with .github/workflows) ----
+PYTHON_IMAGE    := python:3.13-slim
+TERRAFORM_IMAGE := hashicorp/terraform:1.17.3
+TFLINT_IMAGE    := ghcr.io/terraform-linters/tflint:v0.66.0
+CHECKOV_IMAGE   := bridgecrew/checkov:3.4.15
+TRIVY_IMAGE     := aquasec/trivy:0.77.0
+GITLEAKS_IMAGE  := zricethezav/gitleaks:v8.30.1
+SYFT_IMAGE      := anchore/syft:v1.58.0
+CONFTEST_IMAGE  := openpolicyagent/conftest:v0.71.1
+HADOLINT_IMAGE  := hadolint/hadolint:v2.17.0
+
+# ---- Project settings ----
+IMAGE_NAME := aegis-api:local
+TF_ROOTS   := infra/bootstrap infra/envs/dev
+REPORTS    := reports
+
+# Run containers as the current user so generated files aren't owned by root.
+DOCKER_RUN := docker run --rm -u $(shell id -u):$(shell id -g) -e HOME=/tmp -v "$(CURDIR):/work" -w /work
+
+.PHONY: help
+help: ## List targets
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+$(REPORTS):
+	@mkdir -p $(REPORTS)
+
+# ---------------- App ----------------
+# pip installs into $HOME (/tmp) because the container runs as a non-root user.
+PY_RUN := $(DOCKER_RUN) -e PYTHONDONTWRITEBYTECODE=1 -e PIP_DISABLE_PIP_VERSION_CHECK=1 -w /work/app $(PYTHON_IMAGE) sh -c
+
+.PHONY: test
+test: ## Run app tests with coverage gate (python 3.13)
+	$(PY_RUN) "pip install -q --user -r requirements-dev.txt && python -m pytest -p no:cacheprovider"
+
+.PHONY: lint
+lint: ## Lint app: ruff, bandit, pip-audit
+	$(PY_RUN) "pip install -q --user -r requirements-dev.txt \
+		&& python -m ruff check . \
+		&& python -m ruff format --check . \
+		&& python -m bandit -q -r src \
+		&& python -m pip_audit -r requirements.txt"
+
+.PHONY: build
+build: ## Build the Lambda container image locally
+	docker build -t $(IMAGE_NAME) app
+
+# ---------------- Terraform ----------------
+.PHONY: fmt
+fmt: ## Format all Terraform files
+	$(DOCKER_RUN) $(TERRAFORM_IMAGE) fmt -recursive infra
+
+.PHONY: validate
+validate: ## terraform fmt -check, then init (no backend) and validate each root
+	$(DOCKER_RUN) $(TERRAFORM_IMAGE) fmt -check -recursive infra
+	@for root in $(TF_ROOTS); do \
+		echo "==> $$root"; \
+		$(DOCKER_RUN) -w /work/$$root $(TERRAFORM_IMAGE) init -backend=false -input=false >/dev/null || exit 1; \
+		$(DOCKER_RUN) -w /work/$$root $(TERRAFORM_IMAGE) validate || exit 1; \
+	done
+
+.PHONY: tflint
+tflint: ## Lint Terraform with tflint
+	$(DOCKER_RUN) --entrypoint sh $(TFLINT_IMAGE) -c "tflint --init && tflint --recursive --chdir infra"
+
+# ---------------- Security scans ----------------
+.PHONY: secrets
+secrets: ## Scan git history for secrets (gitleaks)
+	$(DOCKER_RUN) $(GITLEAKS_IMAGE) git --redact --no-banner /work
+
+.PHONY: checkov
+checkov: ## Scan Terraform and Dockerfile with Checkov
+	$(DOCKER_RUN) $(CHECKOV_IMAGE) -d /work --framework terraform dockerfile --compact --quiet
+
+.PHONY: hadolint
+hadolint: ## Lint the Dockerfile
+	docker run --rm -i $(HADOLINT_IMAGE) hadolint --failure-threshold warning - < app/Dockerfile
+
+.PHONY: trivy
+trivy: build ## Scan the built image: fail on fixable HIGH/CRITICAL
+	@mkdir -p "$(HOME)/.cache/trivy"
+	docker run --rm -u $(shell id -u):$(shell id -g) --group-add $(shell stat -c %g /var/run/docker.sock) \
+		-v /var/run/docker.sock:/var/run/docker.sock -v "$(HOME)/.cache/trivy:/tmp/trivy-cache" \
+		$(TRIVY_IMAGE) image --cache-dir /tmp/trivy-cache --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 $(IMAGE_NAME)
+
+.PHONY: sbom
+sbom: build | $(REPORTS) ## Generate a CycloneDX SBOM for the image
+	docker run --rm -v /var/run/docker.sock:/var/run/docker.sock $(SYFT_IMAGE) $(IMAGE_NAME) -o cyclonedx-json > $(REPORTS)/sbom.cdx.json
+	@echo "SBOM written to $(REPORTS)/sbom.cdx.json"
+
+.PHONY: scan
+scan: secrets checkov hadolint trivy ## Run all security scans
+
+# ---------------- Policy as code ----------------
+.PHONY: policy-test
+policy-test: ## Run Rego unit tests for the plan policies
+	$(DOCKER_RUN) $(CONFTEST_IMAGE) verify --policy policy
+
+# ---------------- Everything ----------------
+.PHONY: all
+all: lint test validate tflint policy-test scan ## Run every local check
