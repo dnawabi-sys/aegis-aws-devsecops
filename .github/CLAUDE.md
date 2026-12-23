@@ -7,7 +7,10 @@
   - `app`: ruff, bandit, pip-audit, pytest with coverage gate
   - `iac`: `terraform fmt -check`, `validate` for each root, tflint, Checkov (SARIF upload)
   - `container`: hadolint, build, Trivy image scan (SARIF upload), Syft SBOM artifact
-  - `plan`: PR only, after the others pass. `terraform plan`, conftest on the plan JSON, plan summary as a PR comment
+  - `plan`: PR only, after the others pass. `terraform plan -out=tfplan`, then
+    `terraform show -json tfplan > plan.json` and `conftest test --all-namespaces --policy policy plan.json`
+    (env stack only), then the plan summary as a PR comment
+  - `policy`: `conftest fmt --check policy` and `conftest verify --policy policy` (no AWS needed)
 - **`deploy.yml`**: on push to `main`. Calls `ci.yml`, then:
   `build-push` (push image, output digest) → `deploy` (`environment: dev`, apply with `image_uri=<repo>@<digest>`)
   → `verify` (smoke test, plus a ZAP API scan from the exported OpenAPI schema).

@@ -1,0 +1,282 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.3",
+  "resource_changes": [
+    {
+      "address": "module.service.aws_iam_role.admin",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "admin",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "admin",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags_all": {
+            "Project": "aegis",
+            "Environment": "dev",
+            "ManagedBy": "terraform",
+            "Stack": "envs/dev",
+            "Repository": "dnawabi-sys/aegis-aws-devsecops"
+          }
+        },
+        "after_unknown": {
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "module.service.aws_iam_role_policy.admin",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "admin",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "admin",
+          "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"Everything\", \"Effect\": \"Allow\", \"Action\": \"*\", \"Resource\": \"*\"}, {\"Sid\": \"PassAnyRole\", \"Effect\": \"Allow\", \"Action\": \"iam:PassRole\", \"Resource\": \"*\"}]}"
+        },
+        "after_unknown": {
+          "id": true
+        }
+      }
+    },
+    {
+      "address": "module.data.aws_dynamodb_table.tasks",
+      "mode": "managed",
+      "type": "aws_dynamodb_table",
+      "name": "tasks",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "tasks",
+          "server_side_encryption": [],
+          "point_in_time_recovery": [
+            {
+              "enabled": false
+            }
+          ],
+          "tags_all": {
+            "Project": "aegis",
+            "Environment": "dev",
+            "ManagedBy": "terraform",
+            "Stack": "envs/dev",
+            "Repository": "dnawabi-sys/aegis-aws-devsecops"
+          }
+        },
+        "after_unknown": {
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "module.service.aws_lambda_function.api",
+      "mode": "managed",
+      "type": "aws_lambda_function",
+      "name": "api",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "function_name": "api",
+          "package_type": "Image",
+          "image_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/aegis-api:latest",
+          "kms_key_arn": null,
+          "tracing_config": [
+            {
+              "mode": "PassThrough"
+            }
+          ],
+          "vpc_config": [],
+          "tags_all": {
+            "Project": "aegis",
+            "Environment": "dev",
+            "ManagedBy": "terraform",
+            "Stack": "envs/dev",
+            "Repository": "dnawabi-sys/aegis-aws-devsecops"
+          }
+        },
+        "after_unknown": {
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "module.service.aws_cloudwatch_log_group.lambda",
+      "mode": "managed",
+      "type": "aws_cloudwatch_log_group",
+      "name": "lambda",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "/aws/lambda/api",
+          "kms_key_id": null,
+          "retention_in_days": 0,
+          "tags_all": {
+            "Project": "aegis",
+            "Environment": "dev",
+            "ManagedBy": "terraform",
+            "Stack": "envs/dev",
+            "Repository": "dnawabi-sys/aegis-aws-devsecops"
+          }
+        },
+        "after_unknown": {
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "module.observability.aws_sns_topic.untagged",
+      "mode": "managed",
+      "type": "aws_sns_topic",
+      "name": "untagged",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "untagged",
+          "tags_all": {}
+        },
+        "after_unknown": {
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "module.network.aws_vpc_security_group_ingress_rule.ssh",
+      "mode": "managed",
+      "type": "aws_vpc_security_group_ingress_rule",
+      "name": "ssh",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "ip_protocol": "tcp",
+          "from_port": 22,
+          "to_port": 22,
+          "cidr_ipv4": "0.0.0.0/0",
+          "tags_all": {
+            "Project": "aegis",
+            "Environment": "dev",
+            "ManagedBy": "terraform",
+            "Stack": "envs/dev",
+            "Repository": "dnawabi-sys/aegis-aws-devsecops"
+          }
+        },
+        "after_unknown": {
+          "id": true
+        }
+      }
+    },
+    {
+      "address": "module.network.aws_internet_gateway.this",
+      "mode": "managed",
+      "type": "aws_internet_gateway",
+      "name": "this",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "tags_all": {
+            "Project": "aegis",
+            "Environment": "dev",
+            "ManagedBy": "terraform",
+            "Stack": "envs/dev",
+            "Repository": "dnawabi-sys/aegis-aws-devsecops"
+          }
+        },
+        "after_unknown": {
+          "id": true
+        }
+      }
+    },
+    {
+      "address": "module.network.aws_nat_gateway.this",
+      "mode": "managed",
+      "type": "aws_nat_gateway",
+      "name": "this",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "tags_all": {
+            "Project": "aegis",
+            "Environment": "dev",
+            "ManagedBy": "terraform",
+            "Stack": "envs/dev",
+            "Repository": "dnawabi-sys/aegis-aws-devsecops"
+          }
+        },
+        "after_unknown": {
+          "id": true
+        }
+      }
+    },
+    {
+      "address": "module.network.aws_route.default",
+      "mode": "managed",
+      "type": "aws_route",
+      "name": "default",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "destination_cidr_block": "0.0.0.0/0"
+        },
+        "after_unknown": {
+          "gateway_id": true
+        }
+      }
+    },
+    {
+      "address": "module.network.aws_subnet.public",
+      "mode": "managed",
+      "type": "aws_subnet",
+      "name": "public",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "map_public_ip_on_launch": true,
+          "tags_all": {
+            "Project": "aegis",
+            "Environment": "dev",
+            "ManagedBy": "terraform",
+            "Stack": "envs/dev",
+            "Repository": "dnawabi-sys/aegis-aws-devsecops"
+          }
+        },
+        "after_unknown": {
+          "id": true
+        }
+      }
+    }
+  ]
+}

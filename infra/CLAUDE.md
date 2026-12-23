@@ -138,14 +138,27 @@ Prefer the Makefile targets: `make validate`, `make tflint`, `make tftest`, `mak
 
 ## Policy as code (`policy/`)
 
-Rego rules run with conftest against `terraform show -json` plan output. Rules planned:
+Rego (v1 syntax) rules run with conftest against `terraform show -json` output of **env**
+plans (`conftest test --all-namespaces --policy policy plan.json`). They check every resource
+of a type in the plan, so new resources are covered without new tests. They don't run on
+bootstrap: its admin-created CI roles intentionally have no workload boundary.
 
-1. Every IAM role has a permissions boundary.
-2. No IAM statement with `*` actions on `*` resources.
-3. DynamoDB tables use a CMK and have point-in-time recovery.
-4. Lambda functions run in a VPC with active tracing.
-5. CloudWatch log groups have a KMS key and a retention period.
-6. Required tags exist (`Project`, `Environment`, `ManagedBy`) in `tags_all`.
-7. No security group ingress from `0.0.0.0/0` or `::/0`.
+| Package | Rules |
+|---|---|
+| `terraform.iam` | roles carry the workload boundary and `/<project>/workload/` path; no `*` on `*`; no `iam:` actions in workload policies; unknown policies only `warn` |
+| `terraform.dynamodb` | customer-managed KMS key; point-in-time recovery |
+| `terraform.lambda` | in a VPC; active tracing; env vars KMS-encrypted; image pinned by digest |
+| `terraform.logs` | KMS key; retention set (0 = forever is denied) |
+| `terraform.tags` | `Project`, `Environment`, `ManagedBy` in `tags_all` on every taggable resource |
+| `terraform.network` | no open ingress (v4/v6, all three SG rule styles); empty default SG; no IGW/NAT/EIP; no default routes; no public-IP subnets |
 
-Every rule has a `_test.rego` with a passing and a failing case (`conftest verify`).
+Conventions:
+- `policy/lib/plan.rego` reads the plan: `resources(type)`, `resources_after` (skips deletes,
+  keeps no-ops), `get` (null-safe), `is_unknown`. Rules must **skip values unknown until
+  apply**, never fail on them.
+- Every rule has passing and failing cases in its `*_test.rego`, built with `lib/testing.rego`.
+- `policy/fixtures/dev-plan.json` mirrors the dev stack and must pass; `insecure-plan.json`
+  must fail in every package. Both are hand-built in plan JSON shape (no real plan exists
+  without AWS). When adding a rule, add a violation to `insecure-plan.json` and add the package
+  to `POLICY_PACKAGES` in the Makefile.
+- `make policy-test` runs `conftest fmt --check`, `verify`, and both fixtures.

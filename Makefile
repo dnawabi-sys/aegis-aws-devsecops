@@ -130,8 +130,22 @@ scan: secrets checkov hadolint trivy ## Run all security scans
 
 # ---------------- Policy as code ----------------
 .PHONY: policy-test
-policy-test: ## Run Rego unit tests for the plan policies
-	$(DOCKER_RUN) $(CONFTEST_IMAGE) verify --policy policy
+CONFTEST := $(DOCKER_RUN) $(CONFTEST_IMAGE)
+POLICY_PACKAGES := iam dynamodb lambda logs tags network
+
+policy-test: ## Rego fmt + unit tests; dev fixture must pass, insecure fixture must fail every package
+	$(CONFTEST) fmt --check policy
+	$(CONFTEST) verify --policy policy
+	$(CONFTEST) test --all-namespaces --policy policy policy/fixtures/dev-plan.json
+	@out=$$($(CONFTEST) test --all-namespaces --policy policy --no-color policy/fixtures/insecure-plan.json); \
+	for ns in $(POLICY_PACKAGES); do \
+		echo "$$out" | grep -q "terraform.$$ns " || { echo "insecure-plan.json: no failure from terraform.$$ns (rule broken?)"; exit 1; }; \
+	done; \
+	echo "insecure-plan.json rejected by every policy package ($(POLICY_PACKAGES))"
+
+.PHONY: policy-check
+policy-check: ## Check a real plan: terraform show -json tfplan > reports/plan.json first
+	$(CONFTEST) test --all-namespaces --policy policy reports/plan.json
 
 # ---------------- Everything ----------------
 .PHONY: all
