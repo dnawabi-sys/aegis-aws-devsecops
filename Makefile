@@ -26,6 +26,13 @@ REPORTS    := reports
 # Run containers as the current user so generated files aren't owned by root.
 DOCKER_RUN := docker run --rm -u $(shell id -u):$(shell id -g) -e HOME=/tmp -v "$(CURDIR):/work" -w /work
 
+# Terraform: one shared provider cache instead of a ~780 MB AWS provider copy in every
+# stack and module folder.
+TF_CACHE  := $(HOME)/.cache/terraform-plugins
+TF_RUN    := docker run --rm -u $(shell id -u):$(shell id -g) -e HOME=/tmp -e TF_PLUGIN_CACHE_DIR=/tf-cache \
+	-v "$(TF_CACHE):/tf-cache" -v "$(CURDIR):/work" -w /work
+TF_TEST_DIRS := infra/bootstrap infra/envs/dev $(wildcard infra/modules/*)
+
 .PHONY: help
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -66,15 +73,16 @@ build: ## Build the Lambda container image locally
 # ---------------- Terraform ----------------
 .PHONY: fmt
 fmt: ## Format all Terraform files
-	$(DOCKER_RUN) $(TERRAFORM_IMAGE) fmt -recursive infra
+	$(TF_RUN) $(TERRAFORM_IMAGE) fmt -recursive infra
 
 .PHONY: validate
 validate: ## terraform fmt -check, then init (no backend) and validate each root
-	$(DOCKER_RUN) $(TERRAFORM_IMAGE) fmt -check -recursive infra
+	@mkdir -p $(TF_CACHE)
+	$(TF_RUN) $(TERRAFORM_IMAGE) fmt -check -recursive infra
 	@for root in $(TF_ROOTS); do \
 		echo "==> $$root"; \
-		$(DOCKER_RUN) -w /work/$$root $(TERRAFORM_IMAGE) init -backend=false -input=false >/dev/null || exit 1; \
-		$(DOCKER_RUN) -w /work/$$root $(TERRAFORM_IMAGE) validate || exit 1; \
+		$(TF_RUN) -w /work/$$root $(TERRAFORM_IMAGE) init -backend=false -input=false >/dev/null || exit 1; \
+		$(TF_RUN) -w /work/$$root $(TERRAFORM_IMAGE) validate || exit 1; \
 	done
 
 .PHONY: tflint
@@ -83,12 +91,13 @@ tflint: ## Lint Terraform with tflint (rules in infra/.tflint.hcl)
 		"tflint --init --config /work/infra/.tflint.hcl >/dev/null && tflint --recursive --config /work/infra/.tflint.hcl --format compact"
 
 .PHONY: tftest
-tftest: ## Run Terraform native tests (offline: fake credentials, overridden account)
-	@for root in $(TF_ROOTS); do \
+tftest: ## Run Terraform native tests for stacks and modules (offline, no AWS)
+	@mkdir -p $(TF_CACHE)
+	@for root in $(TF_TEST_DIRS); do \
 		[ -d "$$root/tests" ] || continue; \
 		echo "==> $$root"; \
-		$(DOCKER_RUN) -w /work/$$root $(TERRAFORM_IMAGE) init -backend=false -input=false >/dev/null || exit 1; \
-		$(DOCKER_RUN) -w /work/$$root $(TERRAFORM_IMAGE) test || exit 1; \
+		$(TF_RUN) -w /work/$$root $(TERRAFORM_IMAGE) init -backend=false -input=false >/dev/null || exit 1; \
+		$(TF_RUN) -w /work/$$root $(TERRAFORM_IMAGE) test || exit 1; \
 	done
 
 # ---------------- Security scans ----------------

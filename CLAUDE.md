@@ -89,7 +89,7 @@ of the Makefile; keep them in sync with the workflows.
 | 0 | Scaffolding, CLAUDE.md files, `git init` | done |
 | 1 | App, tests, Dockerfile | done |
 | 2 | `infra/bootstrap` stack | done |
-| 3 | `infra/modules/*` and `infra/envs/dev` | todo |
+| 3 | `infra/modules/*` and `infra/envs/dev` | done |
 | 4 | Policy as code (Rego rules and tests) | todo |
 | 5 | PR workflow (`ci.yml`) | todo |
 | 6 | Deploy and destroy workflows | todo |

@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (gitignored) for local plans. CI passes these as -var flags instead.
+
+# The digest CI pushed; find it with:
+#   aws ecr describe-images --repository-name aegis-api --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageDigest'
+image_uri = "123456789012.dkr.ecr.us-east-1.amazonaws.com/aegis-api@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+allowed_account_id = "123456789012"
+
+# Optional
+# alert_email = "you@example.com"   # alarm emails (confirm the subscription link AWS sends)
+# enable_waf  = false               # true costs ~$8-10/month

@@ -76,6 +76,18 @@ Bootstrap conventions:
 
 Module dependency order: `data` → `network` (the endpoint policy needs the table ARN) → `service` → `api` → `observability`.
 
+Module rules learned while building them:
+- Inside modules too, build ARNs that IAM policies reference from names (e.g. the Lambda log
+  group ARN in `service`), so policies are known at plan time and the tests can inspect them.
+- Place subnets by **AZ ID** (`use1-az1`), never AZ name: names map to different physical zones
+  in each account. Lambda doesn't support `use1-az3`; the network module rejects it.
+- Authenticated API routes live in a resource that hardcodes `COGNITO_USER_POOLS`. Never add a
+  variable that could make a task route public; `/health` is a separate resource.
+- Write WAF rules as static `rule` blocks, not `dynamic`: Checkov can't see inside the dynamic
+  ones and reports the Log4j rule as missing.
+- Keep alarm definitions in `observability` uniform (same fields, `tomap()` dimensions) so the
+  map has one element type for `for_each`. Stay at or under 10 alarms (free tier).
+
 ## Provider v6 notes
 
 - Use `data.aws_region.current.region`; `.name` is deprecated.
@@ -107,10 +119,16 @@ docker run --rm -v "$PWD:/w" -w /w bridgecrew/checkov:<ver> -d infra --framework
 
 Prefer the Makefile targets: `make validate`, `make tflint`, `make tftest`, `make checkov`.
 
-- **`terraform test`** runs offline: each stack's `tests/*.tftest.hcl` uses a provider with fake
+- **`terraform test`** runs offline: each `tests/*.tftest.hcl` uses a provider with fake
   credentials and `override_data` for `aws_caller_identity`/`aws_region`/`aws_partition`, with
   `command = plan`. Assert on security properties, and when adding a test, break the code on
   purpose once to prove the test fails.
+  - **Unit tests live with each module** (`modules/<name>/tests/`) and assert on its resources.
+    A stack's tests can only see module *outputs*, so `envs/dev/tests` checks wiring only.
+  - Assertions can only use values known at plan time; values AWS assigns (ARNs, IDs) are unknown.
+- **Use the shared provider cache** (`TF_PLUGIN_CACHE_DIR`, wired into the Makefile's `TF_RUN`).
+  Without it every stack and module folder gets its own ~780 MB AWS provider. Never copy `infra/`
+  with its `.terraform` folders into `/tmp`: it's a ~3 GB tmpfs and fills up.
 - tflint uses `infra/.tflint.hcl` (preset `all`, AWS ruleset pinned). `terraform_standard_module_structure`
   is off because root stacks are split by concern; modules still use main/variables/outputs.
 - Commit `.terraform.lock.hcl`. After changing providers, re-lock for all platforms:

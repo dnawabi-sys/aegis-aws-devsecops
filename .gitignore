@@ -53,3 +53,6 @@ Thumbs.db
 .idea/
 *.swp
 .claude/settings.local.json
+
+# Modules are not root stacks; their lock files (from running module tests) are not meaningful.
+infra/modules/**/.terraform.lock.hcl
