@@ -41,6 +41,14 @@ output "github_actions_variables" {
   }
 }
 
+output "bootstrap_backend_config" {
+  description = "Contents for infra/bootstrap/backend.hcl (gitignored), used to migrate this stack's state into the bucket."
+  value       = <<-EOT
+    bucket     = "${aws_s3_bucket.state.id}"
+    kms_key_id = "${aws_kms_key.platform.arn}"
+  EOT
+}
+
 output "dev_backend_config" {
   description = "Contents for infra/envs/dev/backend.hcl (gitignored), for running the dev stack locally."
   value       = <<-EOT

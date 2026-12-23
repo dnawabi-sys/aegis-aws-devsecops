@@ -37,9 +37,11 @@ Owns account-level and long-lived resources, so the CI roles never need permissi
   Access Analyzer, S3 account public-access block, EBS default encryption, password policy,
   budget alert. GuardDuty and Security Hub are toggles that default off.
 
-Bootstrap starts with local state. After the first apply, uncomment its `backend "s3"` block and
-run `terraform init -migrate-state`. Outputs: `github_actions_variables` (repo variables to set)
-and `dev_backend_config` (contents for `envs/dev/backend.hcl`).
+Bootstrap starts with local state. After the first apply, write `terraform output -raw
+bootstrap_backend_config > backend.hcl` (gitignored), uncomment its partial `backend "s3"` block
+and run `terraform init -migrate-state -backend-config=backend.hcl`. Never put the bucket name or
+key ARN in `versions.tf`: both contain the account ID. Outputs: `github_actions_variables` (repo
+variables to set), `bootstrap_backend_config` and `dev_backend_config` (backend.hcl contents).
 
 Bootstrap conventions:
 - Build ARNs from names in `locals.tf` (not from resource attributes) so every IAM policy is

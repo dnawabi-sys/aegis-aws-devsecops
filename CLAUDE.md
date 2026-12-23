@@ -30,7 +30,7 @@ infra/modules/            network, data, service, api, observability
 infra/envs/dev/           the dev environment, applied only by CI
 policy/                   OPA/Rego rules run with conftest against the Terraform plan
 .github/workflows/        ci.yml, deploy.yml, destroy.yml
-docs/                     architecture, threat model, cost notes
+docs/                     threat-model.md, decisions.md, deploying.md (runbook)
 Makefile                  local entry points (all tools run in Docker)
 ```
 
@@ -94,6 +94,14 @@ of the Makefile; keep them in sync with the workflows.
 | 4 | Policy as code (Rego rules and tests) | done |
 | 5 | PR workflow (`ci.yml`) | done |
 | 6 | Deploy and destroy workflows | done |
-| 7 | README (diagram, controls table, costs), threat model | todo |
+| 7 | README (diagram, controls table, costs), threat model | done |
 
 Update this table when a phase is finished. Each phase is its own commit.
+
+## Keeping the docs true
+
+`README.md` (controls table, cost table, limitations), `docs/threat-model.md`, `docs/decisions.md`
+and `docs/deploying.md` make specific claims about the code. When a change affects one (a new
+control, resource, cost, workflow step or command), update the doc in the same commit. Check
+claims against the code rather than memory, re-check AWS prices online before changing cost
+numbers, and render changed Mermaid diagrams (`minlag/mermaid-cli`) before committing.

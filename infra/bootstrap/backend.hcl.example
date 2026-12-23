@@ -1,0 +1,7 @@
+# Copy to backend.hcl (gitignored) after the first bootstrap apply, or generate it:
+#   terraform -chdir=infra/bootstrap output -raw bootstrap_backend_config > infra/bootstrap/backend.hcl
+# Then uncomment the backend "s3" block in versions.tf and run:
+#   terraform -chdir=infra/bootstrap init -migrate-state -backend-config=backend.hcl
+
+bucket     = "aegis-tfstate-123456789012-us-east-1"
+kms_key_id = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"

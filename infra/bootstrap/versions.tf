@@ -8,15 +8,15 @@ terraform {
     }
   }
 
-  # Bootstrap starts on local state because the state bucket doesn't exist yet.
-  # After the first apply, fill this in from `terraform output dev_backend_config`
-  # (bucket and kms_key_id), uncomment it, and run `terraform init -migrate-state`.
+  # Bootstrap starts on local state because the state bucket doesn't exist yet. After the
+  # first apply, migrate it (docs/deploying.md, step 2):
+  #   terraform output -raw bootstrap_backend_config > backend.hcl   (gitignored)
+  #   uncomment the block below, then: terraform init -migrate-state -backend-config=backend.hcl
+  # The bucket name and key ARN contain the account ID, so they stay in backend.hcl, never here.
   #
   # backend "s3" {
-  #   bucket       = "aegis-tfstate-<account-id>-us-east-1"
   #   key          = "bootstrap/terraform.tfstate"
   #   region       = "us-east-1"
-  #   kms_key_id   = "<platform key ARN>"
   #   encrypt      = true
   #   use_lockfile = true
   # }
