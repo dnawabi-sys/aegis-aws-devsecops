@@ -79,7 +79,8 @@ Run them through Docker; the Makefile wraps this. Local Python is 3.14 but Lambd
 app tests in `python:3.13-slim`.
 
 `make help` lists targets: `test`, `lint`, `lock`, `openapi`, `build`, `fmt`, `validate`, `tflint`, `tftest`, `secrets`, `checkov`,
-`hadolint`, `trivy`, `sbom`, `scan`, `policy-test`, `policy-check`, `all`. Tool image versions are pinned at the top
+`hadolint`, `trivy`, `trivy-sarif`, `sbom`, `scan`, `workflow-lint`, `policy-test`, `policy-check`, `all`.
+CI calls these same targets (make is preinstalled on GitHub runners). Tool image versions are pinned at the top
 of the Makefile; keep them in sync with the workflows.
 
 ## Build phases
@@ -91,7 +92,7 @@ of the Makefile; keep them in sync with the workflows.
 | 2 | `infra/bootstrap` stack | done |
 | 3 | `infra/modules/*` and `infra/envs/dev` | done |
 | 4 | Policy as code (Rego rules and tests) | done |
-| 5 | PR workflow (`ci.yml`) | todo |
+| 5 | PR workflow (`ci.yml`) | done |
 | 6 | Deploy and destroy workflows | todo |
 | 7 | README (diagram, controls table, costs), threat model | todo |
 

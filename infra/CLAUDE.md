@@ -61,6 +61,8 @@ Bootstrap conventions:
 - Look up shared resources **by name** with data sources: `aws_kms_alias` for `alias/aegis-platform`,
   `aws_iam_policy` for `aegis-workload-boundary`. Don't hand-copy ARNs into tfvars.
 - `image_uri` is a required variable, always a digest, passed in by CI.
+- `alert_email` is `sensitive` (env and observability module) so it stays out of plan output and
+  the public PR comment. Sensitive values still work in `count`.
 
 ## Module conventions (`modules/*`)
 

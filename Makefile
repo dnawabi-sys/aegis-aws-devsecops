@@ -1,8 +1,8 @@
 # Local entry points. Every tool runs in a version-pinned Docker image, so the only
 # requirements are Docker and make. CI runs the same images and versions.
 #
-# Phase 0 skeleton: targets for parts not built yet (app/, infra/, policy/) are wired to
-# their planned paths and are expected to fail until those phases exist.
+# CI (.github/workflows/ci.yml) calls these same targets, so a green `make all` locally
+# means the same checks pass in the pipeline.
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -17,6 +17,8 @@ GITLEAKS_IMAGE  := zricethezav/gitleaks:v8.30.1
 SYFT_IMAGE      := anchore/syft:v1.58.0
 CONFTEST_IMAGE  := openpolicyagent/conftest:v0.71.1
 HADOLINT_IMAGE  := hadolint/hadolint:v2.17.0
+ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12
+ZIZMOR_IMAGE     := ghcr.io/zizmorcore/zizmor:1.33.1
 
 # ---- Project settings ----
 IMAGE_NAME := aegis-api:local
@@ -59,8 +61,8 @@ lint: ## Lint app: ruff, bandit, pip-audit
 .PHONY: lock
 lock: ## Re-pin app dependencies with hashes (edit the .in files, then run this)
 	$(PY_RUN) "pip install -q --no-warn-script-location --user pip-tools \
-		&& python -m piptools compile -q --generate-hashes --allow-unsafe --strip-extras --no-header -o requirements.txt requirements.in \
-		&& python -m piptools compile -q --generate-hashes --allow-unsafe --strip-extras --no-header -o requirements-dev.txt requirements-dev.in"
+		&& python -m piptools compile -q --generate-hashes --allow-unsafe --strip-extras -o requirements.txt requirements.in \
+		&& python -m piptools compile -q --generate-hashes --allow-unsafe --strip-extras -o requirements-dev.txt requirements-dev.in"
 
 .PHONY: openapi
 openapi: | $(REPORTS) ## Export the OpenAPI schema to reports/openapi.json (for ZAP)
@@ -106,19 +108,28 @@ secrets: ## Scan git history for secrets (gitleaks)
 	$(DOCKER_RUN) $(GITLEAKS_IMAGE) git --redact --no-banner /work
 
 .PHONY: checkov
-checkov: ## Scan Terraform and Dockerfile with Checkov
-	$(DOCKER_RUN) $(CHECKOV_IMAGE) -d /work --framework terraform dockerfile --compact --quiet
+checkov: | $(REPORTS) ## Scan Terraform and Dockerfile with Checkov (also writes reports/checkov.sarif)
+	$(DOCKER_RUN) $(CHECKOV_IMAGE) -d /work --framework terraform dockerfile --compact --quiet \
+		-o cli -o sarif --output-file-path console,/work/$(REPORTS)/checkov.sarif
 
 .PHONY: hadolint
 hadolint: ## Lint the Dockerfile
 	docker run --rm -i $(HADOLINT_IMAGE) hadolint --failure-threshold warning - < app/Dockerfile
 
 .PHONY: trivy
+# Trivy talks to the Docker daemon as the current user, via the socket's group.
+TRIVY_RUN := docker run --rm -u $(shell id -u):$(shell id -g) --group-add $(shell stat -c %g /var/run/docker.sock 2>/dev/null || echo 0) \
+	-v /var/run/docker.sock:/var/run/docker.sock -v "$(HOME)/.cache/trivy:/tmp/trivy-cache" -v "$(CURDIR):/work" -w /work \
+	$(TRIVY_IMAGE) image --cache-dir /tmp/trivy-cache
+
 trivy: build ## Scan the built image: fail on fixable HIGH/CRITICAL
 	@mkdir -p "$(HOME)/.cache/trivy"
-	docker run --rm -u $(shell id -u):$(shell id -g) --group-add $(shell stat -c %g /var/run/docker.sock) \
-		-v /var/run/docker.sock:/var/run/docker.sock -v "$(HOME)/.cache/trivy:/tmp/trivy-cache" \
-		$(TRIVY_IMAGE) image --cache-dir /tmp/trivy-cache --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 $(IMAGE_NAME)
+	$(TRIVY_RUN) --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 $(IMAGE_NAME)
+
+.PHONY: trivy-sarif
+trivy-sarif: | $(REPORTS) ## Write MEDIUM+ image findings to reports/trivy.sarif (report only; run after build)
+	@mkdir -p "$(HOME)/.cache/trivy"
+	$(TRIVY_RUN) --format sarif --output /work/$(REPORTS)/trivy.sarif --severity MEDIUM,HIGH,CRITICAL --exit-code 0 $(IMAGE_NAME)
 
 .PHONY: sbom
 sbom: build | $(REPORTS) ## Generate a CycloneDX SBOM for the image
@@ -127,6 +138,14 @@ sbom: build | $(REPORTS) ## Generate a CycloneDX SBOM for the image
 
 .PHONY: scan
 scan: secrets checkov hadolint trivy ## Run all security scans
+
+# ---------------- Workflows ----------------
+# zizmor's online audits (impostor commits, known-vulnerable actions) need a GitHub token;
+# without GH_TOKEN it runs the offline audits only.
+.PHONY: workflow-lint
+workflow-lint: ## Lint GitHub Actions workflows (actionlint + zizmor)
+	$(DOCKER_RUN) $(ACTIONLINT_IMAGE) -color
+	$(DOCKER_RUN) $(if $(GH_TOKEN),-e GH_TOKEN,) $(ZIZMOR_IMAGE) $(if $(GH_TOKEN),,--offline) .github
 
 # ---------------- Policy as code ----------------
 .PHONY: policy-test
@@ -149,4 +168,4 @@ policy-check: ## Check a real plan: terraform show -json tfplan > reports/plan.j
 
 # ---------------- Everything ----------------
 .PHONY: all
-all: lint test validate tflint tftest policy-test scan ## Run every local check
+all: lint test validate tflint tftest policy-test workflow-lint scan ## Run every local check

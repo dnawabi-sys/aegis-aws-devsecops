@@ -50,9 +50,10 @@ variable "image_uri" {
 }
 
 variable "alert_email" {
-  description = "Email for alarm notifications. Optional: without it, alarms show only in the console."
+  description = "Email for alarm notifications. Optional: without it, alarms show only in the console. Sensitive so it stays out of plan output and PR comments."
   type        = string
   default     = null
+  sensitive   = true
 
   validation {
     condition     = var.alert_email == null || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.alert_email))

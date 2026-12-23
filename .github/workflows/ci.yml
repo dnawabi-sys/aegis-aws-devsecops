@@ -1,0 +1,264 @@
+# Pull request checks. deploy.yml also calls this workflow (workflow_call) so main is held to
+# the same gates before anything ships. Every job runs the same `make` target you run locally,
+# and every scanner runs as a version-pinned Docker image (versions live in the Makefile).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+# Least privilege: jobs below add only the permissions they need.
+permissions:
+  contents: read
+
+# One run per PR (a new push cancels the old run). The event name is in the group so that a
+# run called from deploy.yml never waits on, or cancels, a PR run.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history: a secret removed in a later commit is still leaked
+          persist-credentials: false
+      - run: make secrets
+
+  app:
+    name: App (lint, audit, tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ruff, bandit, pip-audit
+        run: make lint
+      - name: pytest (coverage gate 90%)
+        run: make test
+
+  iac:
+    name: IaC (fmt, validate, test, tflint, Checkov)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # Checkov SARIF upload
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: terraform fmt -check and validate
+        run: make validate
+      - name: terraform test (offline)
+        run: make tftest
+      - name: tflint
+        run: make tflint
+      - name: Checkov
+        run: make checkov
+      - name: Upload Checkov SARIF
+        if: ${{ !cancelled() && hashFiles('reports/checkov.sarif') != '' && github.event.pull_request.head.repo.fork != true }}
+        uses: github/codeql-action/upload-sarif@faf3e3d1797bc5b1e86869552ce4a683cbc8d678 # v4.39.7
+        with:
+          sarif_file: reports/checkov.sarif
+          category: checkov
+
+  policy:
+    name: Policy as code (conftest)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rego fmt, unit tests, fixtures
+        run: make policy-test
+
+  container:
+    name: Container (hadolint, Trivy, SBOM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write # Trivy SARIF upload
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: hadolint
+        run: make hadolint
+      - name: Build image
+        run: make build
+      - name: Trivy report (SARIF)
+        run: make trivy-sarif
+      - name: Upload Trivy SARIF
+        if: ${{ !cancelled() && hashFiles('reports/trivy.sarif') != '' && github.event.pull_request.head.repo.fork != true }}
+        uses: github/codeql-action/upload-sarif@faf3e3d1797bc5b1e86869552ce4a683cbc8d678 # v4.39.7
+        with:
+          sarif_file: reports/trivy.sarif
+          category: trivy
+      - name: Trivy gate (fixable HIGH/CRITICAL)
+        run: make trivy
+      - name: SBOM (CycloneDX) and OpenAPI schema
+        run: make sbom openapi
+      - name: Upload SBOM and OpenAPI schema
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-and-openapi
+          path: |
+            reports/sbom.cdx.json
+            reports/openapi.json
+          if-no-files-found: error
+          retention-days: 30
+
+  workflow-lint:
+    name: Workflows (actionlint, zizmor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint and zizmor
+        env:
+          GH_TOKEN: ${{ github.token }} # enables zizmor's online audits (impostor commits, vulnerable actions)
+        run: make workflow-lint
+
+  # Real plan of the dev stack against AWS, checked by the same Rego policies, posted to the PR.
+  # Skipped for fork PRs (no OIDC token) and until the AWS variables exist (no account yet).
+  plan:
+    name: Terraform plan (dev) + policy check
+    needs: [secrets, app, iac, policy, container, workflow-lint]
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && vars.AWS_PLAN_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # OIDC: assume aegis-github-plan (trusts this repo's pull_request sub only)
+      pull-requests: write # plan comment
+    env:
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_STATE_KMS_KEY_ARN: ${{ vars.TF_STATE_KMS_KEY_ARN }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      FUNCTION_NAME: aegis-dev-api
+      TF_DIR: infra/envs/dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assume the plan role (OIDC)
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-session-name: aegis-plan-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      # Plan against the image that is deployed now, so a PR doesn't show a fake image change.
+      # Before the first deploy there is no function: use an all-zero digest placeholder.
+      - name: Resolve current image
+        run: |
+          image=$(aws lambda get-function --function-name "$FUNCTION_NAME" \
+            --query Code.ImageUri --output text 2>/dev/null) || image=""
+          if [[ -z "$image" || "$image" == "None" ]]; then
+            account=$(aws sts get-caller-identity --query Account --output text)
+            image="${account}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPOSITORY}@sha256:$(printf '%064d' 0)"
+            echo "No deployed function yet; planning with a placeholder digest."
+          fi
+          echo "TF_VAR_image_uri=$image" >> "$GITHUB_ENV"
+
+      # A secret, not a variable: step env values are printed in public logs; secrets are masked.
+      - name: Optional alert email
+        env:
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          if [[ -n "$ALERT_EMAIL" ]]; then
+            echo "TF_VAR_alert_email=$ALERT_EMAIL" >> "$GITHUB_ENV"
+          fi
+
+      - name: terraform init
+        run: |
+          terraform -chdir="$TF_DIR" init \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="kms_key_id=$TF_STATE_KMS_KEY_ARN" \
+            -backend-config="region=$AWS_REGION"
+
+      - name: terraform plan
+        id: plan
+        run: |
+          mkdir -p reports
+          terraform -chdir="$TF_DIR" plan -lock-timeout=5m -no-color -out=tfplan
+          terraform -chdir="$TF_DIR" show -no-color tfplan > reports/plan.txt
+          terraform -chdir="$TF_DIR" show -json tfplan > reports/plan.json
+
+      - name: Policy check (conftest)
+        id: policy
+        run: |
+          set -o pipefail
+          make --no-print-directory policy-check 2>&1 | tee reports/conftest.txt
+
+      - name: Comment plan on the PR
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          POLICY_OUTCOME: ${{ steps.policy.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker='<!-- aegis-plan -->'
+          summary=$(grep -E '^(Plan:|No changes\.)' reports/plan.txt | head -n1 || true)
+          if [[ "$POLICY_OUTCOME" == "success" ]]; then policy="passed"; else policy="**failed**"; fi
+          {
+            echo "$marker"
+            echo "### Terraform plan: \`infra/envs/dev\`"
+            echo
+            echo "**${summary:-See the plan below.}** · Policy check (conftest): ${policy} · [Run logs](${RUN_URL})"
+            echo
+            echo "<details><summary>Policy check output</summary>"
+            echo
+            echo '```'
+            tail -c 5000 reports/conftest.txt 2>/dev/null || echo "(policy check did not run)"
+            echo '```'
+            echo "</details>"
+            echo
+            echo "<details><summary>Plan</summary>"
+            echo
+            echo '```'
+            head -c 55000 reports/plan.txt
+            echo
+            echo '```'
+            echo "</details>"
+          } > reports/comment.raw.md
+          # Account IDs appear in ARNs; keep them out of a public comment.
+          sed -E 's/[0-9]{12}/************/g' reports/comment.raw.md > reports/comment.md
+
+          existing=$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"${marker}\"))) | .id" | head -n1)
+          if [[ -n "$existing" ]]; then
+            gh api --method PATCH "repos/${REPO}/issues/comments/${existing}" -F body=@reports/comment.md > /dev/null
+          else
+            gh api --method POST "repos/${REPO}/issues/${PR_NUMBER}/comments" -F body=@reports/comment.md > /dev/null
+          fi

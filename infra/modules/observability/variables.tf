@@ -12,6 +12,7 @@ variable "alert_email" {
   description = "Email for alarm notifications, or null for console-only alarms."
   type        = string
   default     = null
+  sensitive   = true
 }
 
 variable "lambda_function_name" {
